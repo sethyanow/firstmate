@@ -3822,7 +3822,7 @@ effort_flag_for_harness() {
     esac
     ;;
   codex)
-    # Codex reports a level the selected model does not support itself.
+    # Codex itself reports a level the selected model does not support.
     printf -- '-c %s ' "$(shell_quote "model_reasoning_effort=\"$effort\"")"
     ;;
   grok)
