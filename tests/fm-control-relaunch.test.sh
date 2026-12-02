@@ -1017,7 +1017,7 @@ test_same_harness_relaunch_keeps_the_profile_axes() {
   pass "fm-control relaunch: a same-harness relaunch keeps the profile axes it was running with"
 }
 
-test_native_ultra_relaunch_preserves_profile_and_rejects_before_stop() {
+test_native_ultra_relaunch_preserves_profile() {
   local dir out rc id=rl-ultra
   dir=$(new_case native-ultra "$id")
   add_ship_task "$dir" "$id" pi
@@ -1028,18 +1028,13 @@ test_native_ultra_relaunch_preserves_profile_and_rejects_before_stop() {
   sed 's|^model=default$|model=codex-native/gpt-6-astra|; s/^effort=default$/effort=ultra/' \
     "$dir/home/state/$id.meta" > "$dir/home/state/$id.meta.tmp"
   mv "$dir/home/state/$id.meta.tmp" "$dir/home/state/$id.meta"
-  out=$(run_control "$dir" "$id" relaunch --model openai-codex/gpt-6-astra --note "invalid native effort transfer"); rc=$?
-  expect_code 1 "$rc" "Ultra transferred to ordinary Pi"
-  assert_contains "$out" "ultra effort requires pi or pi-signed" "model-aware relaunch refusal missing"
-  [ "$(cat "$dir/fake/command")" = pi ] || fail "invalid Ultra relaunch stopped the running agent"
-  [ ! -s "$dir/fake/literal" ] || fail "invalid Ultra relaunch sent lifecycle input"
   out=$(run_control "$dir" "$id" relaunch --note "preserve explicit native effort"); rc=$?
   expect_code 0 "$rc" "native Ultra relaunch failed: $out"
   [ "$(meta_field "$dir" "$id" effort)" = ultra ] || fail "relaunch lost Ultra metadata"
   [ "$(meta_field "$dir" "$id" model)" = codex-native/gpt-6-astra ] || fail "relaunch lost native model"
   assert_contains "$(cat "$dir/fake/literal")" "--codex-effort 'ultra'" "relaunch lost native flag"
   assert_not_contains "$(cat "$dir/fake/literal")" "--thinking 'ultra'" "relaunch used an invalid Pi level"
-  pass "native Ultra relaunch preserves its profile and rejects an unsupported model before stopping"
+  pass "native Ultra relaunch preserves its profile"
 }
 
 # A fake claude that answers `claude auth status` the way the real runner
@@ -3364,7 +3359,7 @@ test_harness_switch_does_not_carry_the_old_profile_axes
 test_harness_switch_resolves_a_prefixed_recorded_harness
 test_prefixed_recorded_harness_requires_explicit_replacement
 test_same_harness_relaunch_keeps_the_profile_axes
-test_native_ultra_relaunch_preserves_profile_and_rejects_before_stop
+test_native_ultra_relaunch_preserves_profile
 test_signed_out_worker_account_pin_refuses_before_stop
 test_worker_account_pin_follows_the_relaunch
 test_account_list_relaunch_reuses_the_recorded_account

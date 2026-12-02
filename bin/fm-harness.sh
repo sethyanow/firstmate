@@ -19,12 +19,6 @@
 #                                        print the optional EFFORT token from
 #                                        config/secondmate-harness, or empty when absent.
 #                                        An id selects that mate's override line first.
-#        fm-harness.sh validate-native-effort <harness> <model> <effort>
-#                                        Refuse ultra unless the harness is pi or
-#                                        pi-signed and the model explicitly names
-#                                        codex-native/<id>. Other efforts retain
-#                                        their adapter's existing policy. Native
-#                                        Codex validates model support at startup.
 #        fm-harness.sh ancestry [<pid>] print "<strength> <harness>" for the nearest
 #                                        harness process at or above <pid> (default this
 #                                        process), or nothing when the walk finds none.
@@ -672,20 +666,7 @@ resolve_secondmate_effort() {
   secondmate_field 3 "${1:-}"
 }
 
-validate_native_effort() {
-  local harness=${1:-} model=${2:-} effort=${3:-}
-  [ "$effort" = ultra ] || return 0
-  case "$harness" in
-    pi|pi-signed)
-      case "$model" in codex-native/?*) return 0 ;; esac
-      ;;
-  esac
-  echo "error: ultra effort requires pi or pi-signed with an explicit codex-native/<model> model" >&2
-  return 1
-}
-
 case "${1:-}" in
-  validate-native-effort) shift; validate_native_effort "$@" ;;
   ancestry)
     case "${2:-}" in
       ''|*[!0-9]*) [ -z "${2:-}" ] || { echo "error: ancestry takes a numeric pid" >&2; exit 2; } ;;
