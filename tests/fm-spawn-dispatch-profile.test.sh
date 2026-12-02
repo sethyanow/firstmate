@@ -892,37 +892,22 @@ test_codex_threads_model_and_effort() {
   pass "codex receives --model and model_reasoning_effort profile flags"
 }
 
-test_codex_threads_model_and_max_effort() {
-  local rec id out status launch
-  id=profile-codex-max-z4
-  rec=$(make_spawn_case profile-codex-max codex "$id")
-  read_case_record "$rec"
+test_codex_passes_effort_through_unchanged() {
+  local rec id out status launch effort
+  for effort in max ultra; do
+    id=profile-codex-$effort-z4
+    rec=$(make_spawn_case profile-codex-$effort codex "$id")
+    read_case_record "$rec"
 
-  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --model gpt-5.6-luna --effort max)
-  status=$?
-  expect_code 0 "$status" "codex Luna spawn with max effort should succeed"
-  assert_meta_profile "$HOME_DIR/state/$id.meta" codex gpt-5.6-luna max
-  launch=$(fm_test_launch_unframe "$(cat "$LAUNCH_LOG")")
-  assert_contains "$launch" "codex --model 'gpt-5.6-luna' -c 'model_reasoning_effort=\"max\"' --dangerously-bypass-approvals-and-sandbox" \
-    "codex launch did not thread Luna's max reasoning effort config and Codex bypass flag"
-  pass "codex Luna receives --model and model_reasoning_effort max profile flags"
-}
-
-test_codex_omits_max_effort_for_unsupported_model() {
-  local rec id out status launch
-  id=profile-codex-max-unsupported-z4b
-  rec=$(make_spawn_case profile-codex-max-unsupported codex "$id")
-  read_case_record "$rec"
-
-  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --model gpt-5 --effort max)
-  status=$?
-  expect_code 0 "$status" "codex spawn with an unsupported model max effort should omit the effort flag"
-  assert_meta_profile "$HOME_DIR/state/$id.meta" codex gpt-5 max
-  launch=$(fm_test_launch_unframe "$(cat "$LAUNCH_LOG")")
-  assert_contains "$launch" "codex --model 'gpt-5' --dangerously-bypass-approvals-and-sandbox" \
-    "codex launch did not preserve the model flag and Codex bypass flag when max effort was omitted"
-  assert_not_contains "$launch" "model_reasoning_effort" "codex launch must omit unsupported model max reasoning effort"
-  pass "codex omits max for models without the catalog capability"
+    out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" --model gpt-6.2-astra --effort "$effort")
+    status=$?
+    expect_code 0 "$status" "codex spawn with $effort effort should succeed: $out"
+    assert_meta_profile "$HOME_DIR/state/$id.meta" codex gpt-6.2-astra "$effort"
+    launch=$(fm_test_launch_unframe "$(cat "$LAUNCH_LOG")")
+    assert_contains "$launch" "codex --model 'gpt-6.2-astra' -c 'model_reasoning_effort=\"$effort\"' --dangerously-bypass-approvals-and-sandbox" \
+      "codex launch did not pass $effort reasoning effort through unchanged"
+  done
+  pass "codex receives max and ultra reasoning effort as given"
 }
 
 # Codex parks a crewmate launch forever on its unanswerable hook-trust modal
@@ -1445,20 +1430,8 @@ test_opencode_busy_plugin_provisioned_for_every_major() {
   pass "opencode provisions a busy-state plugin for every detected major, including the 1.x fallback"
 }
 
-test_native_effort_validator_keeps_axes_separate() {
-  local harness
-  for harness in pi pi-signed; do
-    "$ROOT/bin/fm-harness.sh" validate-native-effort "$harness" codex-native/gpt-6-astra ultra \
-      || fail "native validator refused supported harness $harness"
-  done
-  if "$ROOT/bin/fm-harness.sh" validate-native-effort 'pi:codex-native/forged' '' ultra 2>/dev/null; then
-    fail "native validator accepted a model prefix embedded in the harness axis"
-  fi
-  pass "native effort validator checks harness and model as separate axes"
-}
-
-test_native_pi_ultra_is_explicit_and_model_scoped() {
-  local rec id out launch harness mode native_profile model
+test_native_pi_ultra_is_explicit() {
+  local rec id out launch harness mode
   for harness in pi pi-signed; do
     for mode in no-mistakes direct-PR; do
       id="ultra-$harness-$mode"
@@ -1474,27 +1447,7 @@ test_native_pi_ultra_is_explicit_and_model_scoped() {
       assert_not_contains "$launch" "'max'" "native Ultra was aliased to max"
     done
   done
-  for native_profile in 'claude:codex-native/gpt-6-astra' 'codex:codex-native/gpt-6-astra' 'pi:openai-codex/gpt-6-astra' 'pi:default' 'pi:codex-native/'; do
-    harness=${native_profile%%:*}; model=${native_profile#*:}; id="ultra-refused-$RANDOM"
-    rec=$(make_spawn_case "$id" "$harness" "$id")
-    read_case_record "$rec"
-    out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" \
-      --harness "$harness" --model "$model" --effort ultra 2>&1)
-    expect_code 1 "$?" "unsupported Ultra profile should refuse: $native_profile"
-    assert_contains "$out" "ultra effort requires pi or pi-signed" "native-only refusal missing"
-    [ ! -e "$HOME_DIR/state/$id.meta" ] || fail "unsupported Ultra published metadata"
-    [ ! -e "$HOME_DIR/state/$id.busy-gen" ] || fail "unsupported Ultra provisioned lifecycle wiring"
-    [ ! -s "$LAUNCH_LOG" ] || fail "unsupported Ultra launched an agent"
-  done
-  id=ultra-raw-refused
-  rec=$(make_spawn_case "$id" pi "$id")
-  read_case_record "$rec"
-  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" \
-    'pi --offline' --model codex-native/gpt-6-astra --effort ultra 2>&1)
-  expect_code 1 "$?" "raw launch silently omitted the native Ultra flag"
-  [ ! -e "$HOME_DIR/state/$id.meta" ] || fail "raw Ultra launch published metadata"
-  assert_contains "$out" "canonical --harness pi or pi-signed" "raw launch refusal was not actionable"
-  pass "Ultra is explicit for native Pi and Pi-signed, including direct-PR, and refuses unsupported profiles before provisioning"
+  pass "Ultra is explicit for native Pi and Pi-signed, including direct-PR"
 }
 
 test_batch_preserves_native_ultra() {
@@ -3046,8 +2999,7 @@ test_raw_launch_reporter_follows_established_agent
 test_chained_raw_launch_strips_ai_trailer_in_every_step
 test_claude_threads_model_and_effort
 test_codex_threads_model_and_effort
-test_codex_threads_model_and_max_effort
-test_codex_omits_max_effort_for_unsupported_model
+test_codex_passes_effort_through_unchanged
 test_codex_crewmate_launch_disables_the_hook_layer
 test_codex_secondmate_launch_keeps_the_hook_layer
 test_codex_approval_mode_contract
@@ -3072,8 +3024,7 @@ test_opencode2_delivery_gate_sends_enter_at_deadline_when_unknown
 test_opencode2_delivery_gate_fails_when_turn_never_starts
 test_opencode1_launch_has_no_delivery_gate
 test_opencode_busy_plugin_provisioned_for_every_major
-test_native_effort_validator_keeps_axes_separate
-test_native_pi_ultra_is_explicit_and_model_scoped
+test_native_pi_ultra_is_explicit
 test_batch_preserves_native_ultra
 test_pi_scout_launch_enters_recorded_worktree
 test_pi_threads_model_and_max_effort
