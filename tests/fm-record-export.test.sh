@@ -614,19 +614,14 @@ test_archive_revalidates_sources_immediately_before_publication() {
 
   run_export "$home" archive-task task-a > "$home/archive.out" 2> "$home/archive.err" &
   archive_pid=$!
-  # Sources are captured into the staging generation before the stale files
-  # are removed, so the staged manifest is the first point at which every source
-  # has been read. One stale file vanishing is no signal: the removal follows
-  # directory order, so that file can be the last one and the change below
-  # lands after the final comparison.
-  while ! compgen -G "$export_root/archive/task-a/.archive-stage-*/manifest.v1.json" >/dev/null; do
+  while [ -e "$archive/inbox/00000.msg" ]; do
     kill -0 "$archive_pid" 2>/dev/null || break
     wait_count=$((wait_count + 1))
     [ "$wait_count" -le 1000 ] || break
     sleep 0.01
   done
-  compgen -G "$export_root/archive/task-a/.archive-stage-*/manifest.v1.json" >/dev/null \
-    || { wait "$archive_pid" || true; fail "archive never staged its captured sources: $(cat "$home/archive.err")"; }
+  [ ! -e "$archive/inbox/00000.msg" ] \
+    || { wait "$archive_pid" || true; fail "archive did not begin replacing its stale partial generation"; }
   printf 'changed after final comparison\n' >> "$home/state/task-a.status"
   wait "$archive_pid" || rc=$?
   [ "$rc" -ne 0 ] || fail "archive committed after a source changed during stale-generation replacement"
