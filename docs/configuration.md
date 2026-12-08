@@ -2086,11 +2086,15 @@ This applies only to agents Firstmate launches; the captain's own primary Firstm
 
 ### Agent telemetry (config/agent-telemetry)
 
-The optional local, gitignored `config/agent-telemetry` presence flag opts this home's ship and scout workers on Claude Code, Codex, and omp into OpenTelemetry export.
+The optional local, gitignored `config/agent-telemetry` presence flag configures telemetry for this home's shell-backed ship and scout workers on Claude Code, Codex, and omp.
 With the flag absent, launches are unchanged.
 Secondmates, other harnesses, and the captain's own sessions never receive it, and the flag is not inherited into secondmate homes.
 
-When present, each such worker sends metrics and log events over OTLP HTTP/protobuf to a collector at `http://127.0.0.1:4318` on the host where the worker runs.
+Create the empty file `config/agent-telemetry-label-only` alongside `config/agent-telemetry` to use the user's telemetry settings.
+In this mode Firstmate only appends `fm.task=<task-id>` to the worker's `OTEL_RESOURCE_ATTRIBUTES`, preserving attributes inherited by the worker.
+The harness follows the user's settings for whether and where to export and what to capture.
+
+With only `config/agent-telemetry` present, each such worker sends metrics and log events over OTLP HTTP/protobuf to a collector at `http://127.0.0.1:4318` on the host where the worker runs.
 Every metric and event carries the resource attribute `fm.task=<task-id>`, set through `OTEL_RESOURCE_ATTRIBUTES`.
 Only counts, cost estimates, timing, and tool names are exported, and Claude Code is told to leave the account id off its metrics.
 Claude Code and Codex still attach account identity, such as the email address, to some records, so the collector is the place to drop it.
@@ -2101,7 +2105,10 @@ Codex reads its exporters only from configuration, so its launch also carries `-
 A `[analytics] enabled = false` setting in that file also disables Codex's OTLP metrics.
 
 Firstmate does not run the collector.
-Changes apply to subsequent launches.
+Changes apply to subsequent launches, including relaunches in the same pane.
+If a previous launch applied telemetry overrides to the pane itself, use a fresh pane to recover the user's original settings.
+Older Firstmate versions and full-telemetry raw commands launched without an allowlist apply overrides to the pane.
+Label-only raw commands run in a noninteractive POSIX shell, like raw launches with an environment allowlist.
 [`fm-spawn.sh --help`](../bin/fm-spawn.sh) owns the exact variables and flags, with regression coverage in [`tests/fm-spawn-agent-telemetry.test.sh`](../tests/fm-spawn-agent-telemetry.test.sh).
 
 ### Commit attribution

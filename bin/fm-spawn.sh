@@ -478,8 +478,8 @@
 #   settings still own access to personal credential files.
 # Agent telemetry (config/agent-telemetry):
 #   Optional presence flag, absent by default and not inherited into secondmate
-#   homes. When present, ship and scout launches on claude, codex, and omp
-#   (fresh and relaunch) export CLAUDE_CODE_ENABLE_TELEMETRY=1,
+#   homes. When present, shell-backed ship and scout launches on claude, codex,
+#   and omp (fresh and relaunch) export CLAUDE_CODE_ENABLE_TELEMETRY=1,
 #   OTEL_METRICS_INCLUDE_ACCOUNT_UUID=false, OTEL_METRICS_INCLUDE_SESSION_ID=true,
 #   OTEL_METRICS_EXPORTER=otlp, OTEL_LOGS_EXPORTER=otlp,
 #   OTEL_TRACES_EXPORTER=none, OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf,
@@ -489,11 +489,14 @@
 #   empty: CLAUDE_CODE_ENHANCED_TELEMETRY_BETA OTEL_LOG_USER_PROMPTS
 #   OTEL_LOG_ASSISTANT_RESPONSES OTEL_LOG_TOOL_DETAILS OTEL_LOG_TOOL_CONTENT
 #   OTEL_LOG_RAW_API_BODIES OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT.
-#   Launches carry them as one export statement in the launch command, so the
-#   launch-env-allowlist wrapper keeps them. A codex launch also carries
+#   Generated launches export these in a POSIX shell so the next worker in the
+#   pane inherits the user's settings. A codex launch also carries
 #   -c otel.exporter (OTLP HTTP logs), -c otel.metrics_exporter (OTLP HTTP
 #   metrics), -c otel.trace_exporter="none", -c otel.log_user_prompt=false, and
 #   -c otel.log_agent_responses=false.
+#   With config/agent-telemetry-label-only also present, launches only append
+#   fm.task=<task-id> to OTEL_RESOURCE_ATTRIBUTES and omit the Codex overrides.
+#   Label-only raw launch commands also run in a POSIX shell.
 # Codex permission mode: docs/configuration.md owns config/codex-permission-mode.
 #
 # Claude permission mode (config/claude-permission-mode):
@@ -956,6 +959,9 @@ if ! KEEP_AI_TRAILERS=$(fm_config_source_present "$CONFIG/keep-ai-trailers"); th
   exit 1
 fi
 if ! AGENT_TELEMETRY=$(fm_config_source_present "$CONFIG/agent-telemetry"); then
+  exit 1
+fi
+if ! AGENT_TELEMETRY_LABEL_ONLY=$(fm_config_source_present "$CONFIG/agent-telemetry-label-only"); then
   exit 1
 fi
 # Set by the forge agreement below for a forge=external ship.
@@ -2729,6 +2735,7 @@ shell_quote() {
 AGENT_TELEMETRY_ENDPOINT=http://127.0.0.1:4318
 agent_telemetry_applies() {
   [ "$AGENT_TELEMETRY" = 1 ] || return 1
+  [ "$BACKEND" != t3code ] || return 1
   case "$KIND" in ship | scout) ;; *) return 1 ;; esac
   case "$HARNESS" in claude | codex | omp) return 0 ;; esac
   return 1
@@ -2740,7 +2747,6 @@ agent_telemetry_env() {
     OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
     OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=cumulative \
     "OTEL_EXPORTER_OTLP_ENDPOINT=$AGENT_TELEMETRY_ENDPOINT" \
-    "OTEL_RESOURCE_ATTRIBUTES=fm.task=$ID" \
     CLAUDE_CODE_ENHANCED_TELEMETRY_BETA= OTEL_LOG_USER_PROMPTS= \
     OTEL_LOG_ASSISTANT_RESPONSES= OTEL_LOG_TOOL_DETAILS= OTEL_LOG_TOOL_CONTENT= \
     OTEL_LOG_RAW_API_BODIES= OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=
@@ -7644,7 +7650,9 @@ esac
 LAUNCH=${LAUNCH//__CODEXAPPROVALFLAG__/$CODEX_APPROVAL_FLAG}
 LAUNCH=${LAUNCH//__CODEXHOME__/"$(shell_quote "${CODEX_HOME:-$HOME/.codex}")"}
 CODEXOTEL=
-! agent_telemetry_applies || CODEXOTEL=$(agent_telemetry_codex_flags)
+if [ "$AGENT_TELEMETRY_LABEL_ONLY" = 0 ] && agent_telemetry_applies; then
+  CODEXOTEL=$(agent_telemetry_codex_flags)
+fi
 LAUNCH=${LAUNCH//__CODEXOTEL__/$CODEXOTEL}
 if [ "$KEEP_AI_TRAILERS" = 1 ]; then
   LAUNCH=${LAUNCH//__CLAUDEATTRIBUTION__/}
@@ -7917,13 +7925,20 @@ fi
 # launch and the launch-env-allowlist `env -i` wrapper.
 LAUNCH="export FM_TASK_INBOX=$(shell_quote "$STATE_REAL/$ID.inbox"); $LAUNCH"
 LAUNCH="export COMPACT_ADVISER_DISABLE=1; $LAUNCH"
-# Agent telemetry rides the same export channel, so it also survives a compound
-# raw launch and the launch-env-allowlist `env -i` wrapper.
+# Apply exports after environment filtering. The launch shell below scopes
+# them to the worker where Firstmate controls the shell.
 if agent_telemetry_applies; then
-  AGENT_TELEMETRY_EXPORT='export'
-  while IFS= read -r assignment; do
-    AGENT_TELEMETRY_EXPORT="$AGENT_TELEMETRY_EXPORT ${assignment%%=*}=$(shell_quote "${assignment#*=}")"
-  done < <(agent_telemetry_env)
+  AGENT_TELEMETRY_EXPORT='export OTEL_RESOURCE_ATTRIBUTES='
+  if [ "$AGENT_TELEMETRY_LABEL_ONLY" = 1 ]; then
+    # shellcheck disable=SC2016
+    AGENT_TELEMETRY_EXPORT+='"${OTEL_RESOURCE_ATTRIBUTES:+$OTEL_RESOURCE_ATTRIBUTES,}"'
+  fi
+  AGENT_TELEMETRY_EXPORT+=$(shell_quote "fm.task=$ID")
+  if [ "$AGENT_TELEMETRY_LABEL_ONLY" = 0 ]; then
+    while IFS= read -r assignment; do
+      AGENT_TELEMETRY_EXPORT="$AGENT_TELEMETRY_EXPORT ${assignment%%=*}=$(shell_quote "${assignment#*=}")"
+    done < <(agent_telemetry_env)
+  fi
   LAUNCH="$AGENT_TELEMETRY_EXPORT; $LAUNCH"
 fi
 # When the live-harness gate has exported DISABLE_AUTOUPDATER into this spawn's
@@ -8087,6 +8102,9 @@ if [ "$LAUNCH_ENV_ENABLED" = 1 ]; then
     LAUNCH_ENV_PREFIX="$LAUNCH_ENV_PREFIX "'${TRACEPARENT+"TRACEPARENT=$TRACEPARENT"}'
   fi
   LAUNCH="$LAUNCH_ENV_PREFIX /bin/sh -c $(shell_quote "$LAUNCH")"
+elif agent_telemetry_applies && { [ "$RAW_LAUNCH" = 0 ] || [ "$AGENT_TELEMETRY_LABEL_ONLY" = 1 ]; }; then
+  # Keep existing full-telemetry raw commands in the user's pane shell.
+  LAUNCH="/bin/sh -c $(shell_quote "$LAUNCH")"
 fi
 # The brief check only warns. It sits after the shared locks are released, because
 # a concurrent spawn refuses while the project lock is held. The per-task lock stays
