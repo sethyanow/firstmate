@@ -63,10 +63,10 @@ fm_git_identity fmtest fmtest@example.invalid
 # Stamp origin/main at the current HEAD so a later ship done: is not refused
 # solely for being a fixture with no remote-tracking refs; tests that need an
 # unpreserved named head point those refs at a different commit.
-make_repo_on_branch() {  # <dir> <branch>
+make_repo_on_branch() {  # <dir> <branch> [object-format]
   local dir=$1 branch=$2
   mkdir -p "$dir"
-  git -C "$dir" init -q
+  git -C "$dir" init -q --object-format="${3:-sha1}"
   git -C "$dir" commit -q --allow-empty -m init
   git -C "$dir" checkout -q -b "$branch"
   git -C "$dir" update-ref refs/remotes/origin/main "$(git -C "$dir" rev-parse HEAD)"
@@ -4846,11 +4846,11 @@ EOF
 
 # The AXI overview supplies run ids in creation order; the plain runs listing
 # cannot identify a replacement or carry its review gate.
-make_competing_runs_case() {  # <name> <new-status> <old-status>
+make_competing_runs_case() {  # <name> <new-status> <old-status> [object-format]
   local d=$TMP_ROOT/$1 short
   reset_fakes
   mkdir -p "$d/state"
-  make_repo_on_branch "$d/wt" fm/competing
+  make_repo_on_branch "$d/wt" fm/competing "${4:-sha1}"
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/competing.meta" "window=fm:fm-competing" "worktree=$d/wt" "kind=ship"
   short=$(git -C "$d/wt" rev-parse --short=8 HEAD)
@@ -4862,8 +4862,8 @@ runs[2]{id,branch,status,head,pr}:
   $3 fm/competing $short 2026-09-14 12:00"
 }
 
-make_capped_runs_case() {
-  make_competing_runs_case "$1" "$2" "$3"
+make_capped_runs_case() {  # <name> <new-status> <old-status> [placement] [object-format]
+  make_competing_runs_case "$1" "$2" "$3" "${5:-sha1}"
   local d=$TMP_ROOT/$1
   NM_HOME="$d/nm"
   mkdir -p "$NM_HOME"
@@ -5156,6 +5156,18 @@ test_capped_replacement_keeps_gate_and_inventory_unchanged() {
   out=$(run_crew_state "$d" competing)
   assert_contains "$out" 'state: parked' 'relative NM_HOME resolves from the queried worktree'
   pass 'complete inventory preserves the replacement gate without writes'
+}
+
+# A SHA-256 repository stores 64-character run heads in the persisted inventory.
+test_capped_inventory_reads_sha256_heads() {
+  make_capped_runs_case capped-sha256 running cancelled visible sha256
+  local d=$TMP_ROOT/capped-sha256 out
+  FM_FAKE_AXI_STATUS="$(run_failed fm/competing | sed 's/01RUN/01OLD/; s/failed/cancelled/')"
+  out=$(run_crew_state "$d" competing)
+  assert_contains "$out" 'state: parked' 'a capped inventory at SHA-256 heads keeps the live gate'
+  assert_contains "$out" '01NEW' 'the run at a SHA-256 head is identified'
+  assert_not_contains "$out" 'unreadable' 'SHA-256 run heads are not an unreadable inventory'
+  pass 'a capped inventory reads runs at SHA-256 heads'
 }
 
 test_capped_inventory_failures_report_unknown() {
@@ -6997,6 +7009,7 @@ test_capped_inventory_reader_is_time_bounded
 test_capped_inventory_requires_exact_repo_path
 test_linked_worktree_green_merge_monitoring_reads_held_for_merge
 test_capped_replacement_keeps_gate_and_inventory_unchanged
+test_capped_inventory_reads_sha256_heads
 test_capped_inventory_failures_report_unknown
 test_complete_inventory_ignores_unrelated_semantics
 test_requested_branch_has_no_character_whitelist
