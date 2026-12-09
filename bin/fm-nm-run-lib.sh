@@ -510,6 +510,13 @@ fm_nm_run_is_executing() {  # <toon-output>
   return 1
 }
 
+# Length rule for a run head that is already known to be hexadecimal: an
+# abbreviated or full SHA-1 commit id (7 to 40 characters), or a full SHA-256
+# commit id (64 characters).
+fm_nm_head_length_valid() {  # <head>
+  { [ "${#1}" -ge 7 ] && [ "${#1}" -le 40 ]; } || [ "${#1}" -eq 64 ]
+}
+
 # Structural validation for one ledger row, already split into its columns.
 # Both readers of the `no-mistakes runs` listing apply exactly this rule, so a
 # row one of them rejects is never evidence for the other.
@@ -524,7 +531,7 @@ fm_nm_runs_row_valid() {  # <status> <branch> <sha> <day> <clock> <pr> <extra>
   case "$day" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;; *) return 1 ;; esac
   case "$clock" in [01][0-9]:[0-5][0-9]|2[0-3]:[0-5][0-9]) ;; *) return 1 ;; esac
   case "$pr" in ''|https://*) ;; *) return 1 ;; esac
-  [ "${#sha}" -ge 7 ] && [ "${#sha}" -le 40 ] || return 1
+  fm_nm_head_length_valid "$sha" || return 1
   year_num=$((10#${day%%-*}))
   month_num=${day#*-}; month_num=${month_num%%-*}; month_num=$((10#$month_num))
   day_num=$((10#${day##*-}))
@@ -598,7 +605,7 @@ fm_nm_runs_status_for_worktree() {  # <worktree> <branch> <runs-list-output> [ex
     fi
     if [ -n "$expected_head" ]; then
       case "$expected_head" in *[!A-Fa-f0-9]*|'') break ;; esac
-      [ "${#expected_head}" -ge 7 ] && [ "${#expected_head}" -le 40 ] || break
+      fm_nm_head_length_valid "$expected_head" || break
       case "$expected_head" in
         "$sha"*) ;;
         *) case "$sha" in "$expected_head"*) ;; *) break ;; esac ;;

@@ -63,10 +63,10 @@ fm_git_identity fmtest fmtest@example.invalid
 # Stamp origin/main at the current HEAD so a later ship done: is not refused
 # solely for being a fixture with no remote-tracking refs; tests that need an
 # unpreserved named head point those refs at a different commit.
-make_repo_on_branch() {  # <dir> <branch>
+make_repo_on_branch() {  # <dir> <branch> [object-format]
   local dir=$1 branch=$2
   mkdir -p "$dir"
-  git -C "$dir" init -q
+  git -C "$dir" init -q --object-format="${3:-sha1}"
   git -C "$dir" commit -q --allow-empty -m init
   git -C "$dir" checkout -q -b "$branch"
   git -C "$dir" update-ref refs/remotes/origin/main "$(git -C "$dir" rev-parse HEAD)"
@@ -434,13 +434,20 @@ seed_retired_pr_receipt() {  # <state> <id> <url>
 
 # --- run-object fixtures (TOON, as `no-mistakes axi status` emits) -----------
 
+# The run record's `head` field, as the installed tool prints it: the first 8
+# characters of the run's commit id.
+fake_run_head() {
+  local head=${FM_FAKE_RUN_HEAD:-abc1234}
+  printf '%s' "${head:0:8}"
+}
+
 run_running() {  # <branch>
   cat <<EOF
 run:
   id: "01RUN"
   branch: $1
   status: running
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: ""
   findings: none
   steps[2]{step,status,findings,duration_ms}:
@@ -455,7 +462,7 @@ run:
   id: "01RUN"
   branch: $1
   status: fixing
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: ""
   findings: none
 EOF
@@ -471,7 +478,7 @@ run:
   id: "01RUN"
   branch: $1
   status: fixing
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: ""
   findings: none
   active_steps[1]{step,active_for,last_activity,agent_pid,round}:
@@ -488,7 +495,7 @@ run:
   id: "01RUN"
   branch: $1
   status: fixing
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: ""
   findings: none
   active_steps[1]{step,active_for,last_activity,agent_pid,round}:
@@ -502,7 +509,7 @@ run:
   id: "01RUN"
   branch: $1
   status: ci
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: "https://github.com/o/r/pull/2"
   findings: none
 EOF
@@ -515,7 +522,7 @@ run:
   branch: $1
   status: awaiting_approval
   awaiting_agent: parked 2m10s
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: ""
   findings[2]{id,severity,file,line,action,description}:
     r1,warning,a.go,,auto-fix,ignored error
@@ -538,7 +545,7 @@ run:
   branch: $1
   status: fix_review
   awaiting_agent: parked 2m10s
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: ""
   findings[2]{id,severity,file,line,action,description}:
     r1,warning,a.go,,auto-fix,the action field is one of no-op, auto-fix, ask-user, so pick one
@@ -557,7 +564,7 @@ run:
   branch: $1
   status: awaiting_approval
   awaiting_agent: parked 2m10s
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: ""
   findings[2]{severity,action,id,file,line,description}:
     warning,auto-fix,r1,a.go,,ignored error
@@ -579,7 +586,7 @@ run:
   branch: $1
   status: fix_review
   awaiting_agent: parked 2m10s
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: ""
   findings[1]{id,severity,file,line,description,action}:
     r1,warning,a.go,12,the action field is one of auto-fix, ask-user,auto-fix
@@ -602,7 +609,7 @@ run:
   branch: $1
   status: fix_review
   awaiting_agent: parked 2m10s
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: ""
   findings[2]:
     prior-1,warning,a.go,ask-user,an earlier already-resolved block
@@ -619,7 +626,7 @@ run:
   id: "01RUN"
   branch: $1
   status: running
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: ""
   findings[1]{id,severity,file,line,action,description}:
     r1,error,b.go,,ask-user,changes product behavior
@@ -633,7 +640,7 @@ run:
   id: "01RUN"
   branch: $1
   status: running
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: ""
   findings[1]{id,severity,file,line,action,description}:
     r1,error,b.go,,ask-user,changes product behavior
@@ -653,7 +660,7 @@ run:
   id: "01RUN"
   branch: $1
   status: completed
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: "https://github.com/o/r/pull/1"
   findings: none
 outcome: passed
@@ -666,7 +673,7 @@ run:
   id: "01RUN"
   branch: $1
   status: completed
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: "https://github.com/o/r/pull/1"
   findings: none
 outcome: passed-with-override
@@ -680,7 +687,7 @@ run:
   id: "01RUN"
   branch: $1
   status: completed
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: "https://github.com/o/r/pull/1"
   findings: none
 outcome: passed-with-skips
@@ -694,7 +701,7 @@ run:
   id: "01RUN"
   branch: $1
   status: completed
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: "$2"
   findings: none
 outcome: passed
@@ -707,7 +714,7 @@ run:
   id: "01RUN"
   branch: $1
   status: completed
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: ""
   findings: none
 outcome: passed
@@ -720,7 +727,7 @@ run:
   id: "01RUN"
   branch: $1
   status: failed
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: ""
   findings: none
 outcome: failed
@@ -736,7 +743,7 @@ run:
   id: "01RUN"
   branch: $1
   status: failed
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: "https://github.com/o/r/pull/203"
   findings: none
 outcome: failed
@@ -760,7 +767,7 @@ run:
   id: "01RUN"
   branch: $1
   status: failed
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: "https://github.com/o/r/pull/203"
   findings: none
 steps[9]{step,status,findings,duration_ms}:
@@ -783,7 +790,7 @@ run:
   id: "01RUN"
   branch: $1
   status: failed
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: "https://github.com/o/r/pull/203"
   findings: none
 steps[9]{step,status,findings,duration_ms}:
@@ -805,7 +812,7 @@ run:
   id: "01RUN"
   branch: $1
   status: failed
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: "$2"
   findings: none
 outcome: failed
@@ -818,7 +825,7 @@ run:
   id: "01RUN"
   branch: $1
   status: running
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: "https://github.com/o/r/pull/2"
   findings: none
   steps[4]{step,status,findings,duration_ms}:
@@ -835,7 +842,7 @@ run:
   id: "01RUN"
   branch: $1
   status: fixing
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: "https://github.com/o/r/pull/2"
   findings: none
   steps[4]{step,status,findings,duration_ms}:
@@ -852,7 +859,7 @@ run:
   id: "01RUN"
   branch: $1
   status: fixing
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: "https://github.com/o/r/pull/2"
   findings: none
   steps[4]{step,status,findings,duration_ms}:
@@ -2022,7 +2029,7 @@ runs[1]{id,branch,status,head,pr}:
           ;;
         coarse)
           FM_FAKE_AXI_STATUS="$(run_running fm/another)"
-          FM_FAKE_RUNS_LIST="  cancelled  fm/cancelled $FM_FAKE_RUN_HEAD  2026-09-26 17:00"
+          FM_FAKE_RUNS_LIST="  cancelled  fm/cancelled ${FM_FAKE_RUN_HEAD:0:8}  2026-09-26 17:00"
           ;;
         no-ci-log|red-ci|cancelled-test|skipped-test)
           FM_FAKE_AXI_STATUS="$(run_failed_ci_orphan fm/cancelled)"
@@ -3910,7 +3917,7 @@ run:
   id: "01RUN"
   branch: $1
   status: cancelled
-  head: "${FM_FAKE_RUN_HEAD:-abc1234}"
+  head: "$(fake_run_head)"
   pr: "${2:-}"
   findings: none
 outcome: cancelled
@@ -5903,6 +5910,49 @@ EOF
   pass "the selected-run anchored continuation reports the dead daemon, not an identity failure"
 }
 
+# The installed tool prints 8-character heads. The reader also accepts a full
+# commit id in the run record's head and in the runs listing, and a full id in
+# a SHA-256 repository has 64 characters. Each shape below supplies the full id
+# in one of the two places, which the tool is not observed to print.
+test_selected_run_anchored_continuation_accepts_full_sha256_heads() {
+  local shape d h1 h2 record_head anchor_head fix_head out
+  for shape in record listing; do
+    reset_fakes
+    d=$(new_case "selected-anchored-sha256-$shape")
+    make_repo_on_branch "$d/wt" fm/feat-selanchor256 sha256
+    h1=$(git -C "$d/wt" rev-parse HEAD)
+    h2=$(mint_unfetched_fix_head "$d/wt")
+    [ "${#h2}" -eq 64 ] || fail "precondition: a SHA-256 commit id should be 64 characters, got $h2"
+    record_head=${h2:0:8} anchor_head=${h1:0:8} fix_head=${h2:0:8}
+    case $shape in
+      record) record_head=$h2 ;;
+      listing) anchor_head=$h1 fix_head=$h2 ;;
+    esac
+    make_fakebin "$d" >/dev/null
+    fm_write_meta "$d/state/selanchor256.meta" "window=fm:fm-selanchor256" "worktree=$d/wt" "kind=ship" "harness=claude"
+    printf 'working: implementing\n' > "$d/state/selanchor256.status"
+    FM_FAKE_AXI_HOME="count: 1 of 1 total
+runs[1]{id,branch,status,head,pr}:
+  \"01RUN\",fm/feat-selanchor256,running,${h2:0:8},\"\""
+    FM_FAKE_AXI_STATUS="$(run_running fm/feat-selanchor256 | sed "s/^  head: .*/  head: \"$record_head\"/")"
+    assert_contains "$FM_FAKE_AXI_STATUS" "head: \"$record_head\"" "precondition: the run record carries the $shape shape's head"
+    FM_FAKE_AXI_STATUS_RUN="$FM_FAKE_AXI_STATUS"
+    FM_FAKE_RUNS_LIST="$(cat <<EOF
+  running    fm/feat-selanchor256 $fix_head  2026-07-30 22:05
+  failed     fm/feat-selanchor256 $anchor_head  2026-07-29 20:00
+EOF
+)"
+    FM_FAKE_DAEMON_DOWN=1
+    FM_FAKE_BUSY=0
+    arm_idle_record "$d/state" selanchor256
+    out=$(run_crew_state "$d" selanchor256)
+    assert_not_contains "$out" "code identity unverified" "a full SHA-256 head in the $shape still proves the anchored run's identity"
+    assert_contains "$out" "daemon unreachable" "a full SHA-256 head in the $shape reaches the liveness verdict"
+    assert_contains "$out" "run: 01RUN" "a full SHA-256 head in the $shape still names the run"
+  done
+  pass "the anchored continuation accepts a full SHA-256 head in the run record and in the runs listing"
+}
+
 # The selected route honours the parked exemption too: an anchored PARKED run
 # with a dead daemon keeps its gate and findings, exactly as the legacy route
 # does on the same evidence.
@@ -7030,6 +7080,7 @@ test_anchored_continuation_binds_while_daemon_answers
 test_unverified_coarse_record_makes_no_supersede_claim
 test_coarse_failed_record_with_dead_daemon_reads_unknown
 test_selected_run_anchored_continuation_needs_a_live_daemon
+test_selected_run_anchored_continuation_accepts_full_sha256_heads
 test_selected_run_anchored_continuation_binds_while_daemon_answers
 test_selected_run_anchored_parked_keeps_its_gate_with_a_dead_daemon
 test_selected_run_dead_daemon_leaves_the_open_decision_open
