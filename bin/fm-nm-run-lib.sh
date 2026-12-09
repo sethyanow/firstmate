@@ -312,7 +312,7 @@ fm_nm_select_run() {  # <branch> <axi-overview> <worktree> [timeout_secs]
       }
       if (n != 5) next
       if (id !~ /^[A-Za-z0-9_-]+$/ ||
-          st !~ /^[a-z_-]+$/ || head !~ /^[a-fA-F0-9]+$/ || length(head) < 7 || length(head) > 40) {
+          st !~ /^[a-z_-]+$/ || head !~ /^[a-fA-F0-9]+$/ || !((length(head) >= 7 && length(head) <= 40) || length(head) == 64)) {
         invalid_run = 1; next
       }
       if (first == "") { first = id; first_status = st }
@@ -374,7 +374,7 @@ try:
     for row in rows:
         if (not all(isinstance(value, str) for value in row)
                 or not re.fullmatch(r"[A-Za-z0-9_-]+", row[0]) or row[1] != branch
-                or not re.fullmatch(r"[a-z_-]+", row[2]) or not re.fullmatch(r"[a-fA-F0-9]{7,40}", row[3])):
+                or not re.fullmatch(r"[a-z_-]+", row[2]) or not re.fullmatch(r"[a-fA-F0-9]{7,40}|[a-fA-F0-9]{64}", row[3])):
             raise ValueError
     print("count: %d of %d total" % (len(rows), len(rows)))
     print("runs[%d]{id,branch,status,head,pr}:" % len(rows))

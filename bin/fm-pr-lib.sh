@@ -1756,11 +1756,7 @@ fm_pr_poll_degraded_identity_valid() {  # <identity>
   local LC_ALL=C
   case $identity in
     head=*)
-      value=${identity#head=}
-      [ "${#value}" -eq 40 ] || return 1
-      case $value in
-        *[!0-9a-f]*) return 1 ;;
-      esac
+      fm_pr_head_valid "${identity#head=}" || return 1
       ;;
     pipeline=*)
       value=${identity#pipeline=}

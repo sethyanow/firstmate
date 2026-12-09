@@ -478,8 +478,9 @@ cmd_sync() {
   validate_home "$id"
   if [ "$#" -ge 2 ]; then
     commit=$2
-    case "$commit" in *[!0-9a-f]*) die "sync target must be a full 40-character commit id" ;; esac
-    [ "${#commit}" -eq 40 ] || die "sync target must be a full 40-character commit id"
+    # A full commit id: 40 characters for SHA-1 objects, 64 for SHA-256.
+    case "$commit" in *[!0-9a-f]*) die "sync target must be a full commit id of 40 or 64 characters" ;; esac
+    [ "${#commit}" -eq 40 ] || [ "${#commit}" -eq 64 ] || die "sync target must be a full commit id of 40 or 64 characters"
   else
     commit=$(git -C "$FM_ROOT" rev-parse HEAD 2>/dev/null) || die "remote code root HEAD is unreadable"
   fi
