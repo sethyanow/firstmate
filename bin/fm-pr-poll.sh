@@ -147,7 +147,8 @@ case "$provider" in
         case $head in
           ''|*[!0-9a-f]*) exit $unknown ;;
         esac
-        [ "${#head}" -eq 40 ] || exit $unknown
+        # A full commit id: 40 characters for SHA-1 objects, 64 for SHA-256.
+        [ "${#head}" -eq 40 ] || [ "${#head}" -eq 64 ] || exit $unknown
         [ "${#result}" -le 2000 ] || exit 0
         printf '%s\n' "$result"
         ;;

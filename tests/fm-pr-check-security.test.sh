@@ -2139,7 +2139,7 @@ test_degraded_watch_flag_in_an_overridden_home() {
 }
 
 test_github_degraded_poll() {
-  local dir out
+  local dir out sha256_head
   dir=$(make_case github-degraded-poll)
   make_poll_fixture "$dir"
 
@@ -2168,6 +2168,10 @@ test_github_degraded_poll() {
   out=$(FM_TEST_GH_ROLLUP='[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://ci.example/run/1"},{"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"TIMED_OUT"}]' run_poll "$dir")
   [ "$out" = 'degraded head=0123456789abcdef0123456789abcdef01234567 jobs=ci:FAILURE,lint:TIMED_OUT url=https://ci.example/run/1' ] \
     || fail "GitHub poll did not name every failing check and the first check's URL: $out"
+  sha256_head=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  out=$(FM_TEST_GH_HEAD=$sha256_head FM_TEST_GH_ROLLUP='[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"FAILURE"}]' run_poll "$dir")
+  [ "$out" = "degraded head=$sha256_head jobs=ci:FAILURE" ] \
+    || fail "GitHub poll did not emit a degraded line for a SHA-256 head: $out"
 
   # A merged, pending, skipped, or green rollup, a non-open pull request, an
   # unreadable head, and a gh failure all stay silent.
@@ -2200,9 +2204,12 @@ test_degraded_poll_wakes_once_per_transition() {
   # The identity the poll emits is the only thing the dedupe marker may hold.
   fm_pr_poll_degraded_identity_valid 'head=0123456789abcdef0123456789abcdef01234567' \
     || fail "the identity validator rejected a GitHub head"
+  fm_pr_poll_degraded_identity_valid 'head=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' \
+    || fail "the identity validator rejected a SHA-256 GitHub head"
   fm_pr_poll_degraded_identity_valid 'pipeline=941' \
     || fail "the identity validator rejected a GitLab pipeline"
   for identity in 'head=0123456789abcdef0123456789abcdef0123456' 'head=0123456789ABCDEF0123456789abcdef01234567' \
+    'head=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde' \
     'head=' 'pipeline=0' 'pipeline=00941' 'pipeline=941x' 'pipeline=' 'merged' 'degraded' \
     'head=0123456789abcdef0123456789abcdef01234567
 injected'; do
