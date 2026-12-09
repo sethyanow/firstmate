@@ -911,11 +911,11 @@ test_seed_marker_does_not_mask_real_dirt() {
 # host "Firstmate copy" clone (the code root), and a persistent remote home clone
 # of that copy - the topology bin/fm-remote-home-provision.sh lays down. Echoes
 # the world dir. The primary starts one commit ahead of both clones.
-new_remote_world() {
-  local name=$1 w
+new_remote_world() {  # <name> [object-format]
+  local name=$1 format=${2:-sha1} w
   w="$TMP_ROOT/$name"
   mkdir -p "$w/home/state" "$w/home/data"
-  git init -q -b main "$w/main"
+  git init -q -b main --object-format="$format" "$w/main"
   printf 'projects/\nstate/\ndata/\nconfig/\n.no-mistakes/\n.fm-secondmate-home\n' > "$w/main/.gitignore"
   printf 'v1\n' > "$w/main/AGENTS.md"
   mkdir -p "$w/main/bin" "$w/main/.agents/skills"
@@ -923,7 +923,7 @@ new_remote_world() {
   printf 's1\n' > "$w/main/.agents/skills/note.md"
   git -C "$w/main" add -A
   git -C "$w/main" commit -qm c1
-  git init -q --bare "$w/forge.git"
+  git init -q --bare --object-format="$format" "$w/forge.git"
   git -C "$w/main" remote add origin "$w/forge.git"
   git -C "$w/main" push -q -u origin main
   git --git-dir="$w/forge.git" symbolic-ref HEAD refs/heads/main
@@ -1121,6 +1121,24 @@ test_remote_sync_uses_present_objects() {
   [ "$REMOTE_SYNC_RC" -eq 0 ] || fail "remote sync refused an already-present target: $REMOTE_SYNC_OUT"
   [ "$(head_of "$w/sm")" = "$c2" ] || fail "remote home did not advance on already-present objects"
   pass "R4 an already-present target advances the home with no fetch available"
+}
+
+# A repository with SHA-256 object ids names the parent commit with 64 characters.
+test_remote_sync_follows_a_sha256_commit() {
+  local w c1 c2
+  w=$(new_remote_world remote-sha256 sha256)
+  c1=$(head_of "$w/main")
+  add_remote_home "$w" sm "$w/forge.git" "$c1"
+  bump_primary "$w" instr
+  c2=$(head_of "$w/main")
+  git -C "$w/main" push -q origin main
+  [ "${#c2}" -eq 64 ] || fail "precondition: a SHA-256 commit id should be 64 characters, got $c2"
+
+  remote_sync "$w" sm "$c2"
+
+  [ "$REMOTE_SYNC_RC" -eq 0 ] || fail "remote sync refused a SHA-256 commit: $REMOTE_SYNC_OUT"
+  [ "$(head_of "$w/sm")" = "$c2" ] || fail "remote home did not advance to the SHA-256 commit"
+  pass "a remote home syncs to a SHA-256 parent commit"
 }
 
 # --- R5: an unreachable target skips with an actionable reason -----------------
@@ -1452,6 +1470,7 @@ test_remote_sync_reports_the_changed_instruction_surface
 test_remote_sync_imports_from_host_copy
 test_remote_sync_imports_from_origin
 test_remote_sync_uses_present_objects
+test_remote_sync_follows_a_sha256_commit
 test_remote_sync_skips_unimportable_target
 test_remote_sync_skips_dirty_diverged_and_feature_branch
 test_remote_sync_without_target_follows_host_copy
