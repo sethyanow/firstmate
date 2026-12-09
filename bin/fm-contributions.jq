@@ -7,7 +7,8 @@ def supported_url:
 def canonical_url:
   type == "string" and (test("^https://github.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/(pull|issues)/[1-9][0-9]*$")
     or test("^https://[A-Za-z0-9.-]+/[A-Za-z0-9._/-]+/-/merge_requests/[1-9][0-9]*$"));
-def sha: type == "string" and test("^[a-fA-F0-9]{40}$");
+# A full commit id: 40 hex characters for SHA-1 objects, 64 for SHA-256.
+def sha: type == "string" and test("^([a-fA-F0-9]{40}|[a-fA-F0-9]{64})$");
 def valid_record:
   try (.schema == "fm-contributions.v1" and (.task | type == "string")
   and (.records | type == "array")
