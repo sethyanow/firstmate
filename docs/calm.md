@@ -67,6 +67,7 @@ Calm hides these rows:
 - Collapsed thinking labels.
 - The mid-turn assistant working-note blocks governed by the [shared preservation rule](#shared-preservation-rule-for-assistant-text) above.
 - The shells for the Pi built-in tool names Calm owns.
+- The `codemode` script, nested calls, and text output when Pi supplies the [required renderers](#pi-versions-and-missing-api-seams).
 - Firstmate-owned tool shells listed in the [Pi tool audit](calm-mode-feasibility.md#firstmate-pi-tool-audit).
 - Canonically classified Firstmate operational user rows.
 
@@ -106,13 +107,11 @@ Pi's supported presentation API does not expose a global transcript filter.
 These rows remain visible:
 
 - Expanded reasoning and its reserved spacing.
-- Built-in tool images.
+- Tool images that Pi draws outside the result renderer.
 - User-bash rows.
 - Skill and summary rows.
 - Generic status notices.
-- Other arbitrary custom-tool or extension rows.
-
-These are supported-API boundaries rather than hidden-content failures.
+- Other tools and extension rows outside the [Pi tool audit](calm-mode-feasibility.md#firstmate-pi-tool-audit).
 
 ## Pi compatibility
 
@@ -124,6 +123,10 @@ It never refuses Pi solely because its version is newer than a previously verifi
 When Calm loads, the collapsed-thinking, operational-user-row, and queued-operational-row presentation adapters probe the exact Pi API seam they patch.
 If Pi removes one of those seams, Calm logs a diagnostic naming the unavailable adapter and skips only that adapter.
 `/calm`, the other adapters, and unrelated Pi extensions remain available.
+
+Calm uses `pi.registerToolRenderer()` for `codemode` without replacing the tool.
+The first toggle also hides existing `codemode` rows in a session that started with Calm off.
+If Pi lacks the registration API or either render slot, `codemode` stays visible and Calm reports the limitation.
 
 ### Session check for queued inputs
 
@@ -142,7 +145,7 @@ How Calm handles that shared slot depends on whether Calm was already on when th
 - While the persisted Calm preference is off, Calm registers none of those overrides and therefore contests no built-in tool name.
 - The first time Calm turns on in a session that started off, it claims every built-in name no other extension already owns.
 - It leaves every contested tool intact and callable, and displays a prominent warning naming the tools it skipped.
-- Tool-call rows already on screen before that first toggle do not retroactively collapse.
+- Rows for these seven built-ins already on screen before that first toggle do not retroactively collapse.
 - Later rows for the names Calm claimed use Calm presentation.
 
 **Session started or reloaded with Calm already on**

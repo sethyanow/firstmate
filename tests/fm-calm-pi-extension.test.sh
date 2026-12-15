@@ -1180,6 +1180,7 @@ const tools = [];
 const handlers = new Map();
 const entryRenderers = new Map();
 const eventListeners = new Map();
+const toolRenderers = [];
 let calmCommand;
 const pi = {
   events: {
@@ -1203,6 +1204,9 @@ const pi = {
   registerEntryRenderer(customType, renderer) {
     entryRenderers.set(customType, renderer);
   },
+  registerToolRenderer(resolver) {
+    toolRenderers.push(resolver);
+  },
   registerTool(tool) {
     const existingIndex = tools.findIndex((existing) => existing.name === tool.name);
     if (existingIndex === -1) tools.push(tool);
@@ -1223,8 +1227,8 @@ extension.default(pi);
 const visibility = await import(`${pathToFileURL(`${process.cwd()}/lib/fm-calm-visibility.ts`).href}?policy=${Date.now()}`);
 const operationalInput = await import(`${pathToFileURL(`${process.cwd()}/lib/fm-operational-input.ts`).href}?input=${Date.now()}`);
 
-// Registration is gated on config/calm at load (see fm-calm.ts's file header); this
-// fixture has no config/calm file, so nothing is registered yet. Every render-
+// Built-in overrides are gated on config/calm at load. This fixture has no
+// config/calm file, so no built-ins are registered yet. Every render-
 // equivalence assertion below needs the wrapped definitions the way a user who kept
 // Calm on across a previous session would already have them, so force that here via
 // the same /calm command path a real activation uses, then round-trip back off so the
@@ -1344,12 +1348,33 @@ const cases = [
   ["find", { pattern: "*.txt", path: "." }, { content: [{ type: "text", text: "sample.txt" }], details: {}, isError: false }],
   ["ls", { path: "." }, { content: [{ type: "text", text: "sample.txt" }], details: {}, isError: false }],
 ];
+const { createCodemodeExtension, ExtensionRunner } = await import("@earendil-works/pi-coding-agent");
+const runner = new ExtensionRunner([{ toolRenderers }], {}, process.cwd());
+const resolveTool = runner.resolveToolRenderers?.bind(runner) ?? ((_name, next) => next());
+if (runner.resolveToolRenderers) {
+  createCodemodeExtension()({
+    ...pi,
+    getSettings: () => ({}),
+    registerTool(tool) {
+      stockDefinitions[tool.name] = () => tool;
+      tools.push(tool);
+    },
+  });
+  cases.push(["codemode", { code: 'return await tools.read({ path: "sample.txt" });' }, {
+    content: [{ type: "text", text: "CODEMODE_OUTPUT\n2\n3\n4\n5\n6" }],
+    details: { calls: [{ name: "read", args: '{"path":"sample.txt"}', status: "ok", durationMs: 5 }] },
+    durationMs: 20,
+    isError: false,
+  }]);
+}
+const lookup = (name) => resolveTool(name, () => tools.find((tool) => tool.name === name));
 const renderUi = { requestRender() {} };
 const rows = [];
 for (const [name, args, result] of cases) {
-  const wrapped = tools.find((tool) => tool.name === name);
-  const baseline = new ToolExecutionComponent(name, `baseline-${name}`, args, { showImages: false }, stockDefinitions[name](process.cwd()), renderUi, process.cwd());
-  const actual = new ToolExecutionComponent(name, `wrapped-${name}`, args, { showImages: false }, wrapped, renderUi, process.cwd());
+  const wrapped = lookup(name);
+  const options = { showImages: false, outputPad: name === "codemode" ? 0 : 1 };
+  const baseline = new ToolExecutionComponent(name, `baseline-${name}`, args, options, stockDefinitions[name](process.cwd()), renderUi, process.cwd());
+  const actual = new ToolExecutionComponent(name, `wrapped-${name}`, args, options, wrapped, renderUi, process.cwd());
   for (const row of [baseline, actual]) {
     row.markExecutionStarted();
     row.setArgsComplete();
@@ -1439,7 +1464,7 @@ const customRow = new ToolExecutionComponent(
   "custom-row",
   {},
   { showImages: false },
-  customDefinition,
+  resolveTool(customDefinition.name, () => customDefinition),
   renderUi,
   process.cwd(),
 );
@@ -1665,7 +1690,6 @@ for (const { name, actual } of rows) {
 // passes only the old key reports every tool as missing. Supply both; each
 // release reads the key it knows and renders the same wrapped definitions.
 function createInstalledToolHtmlRenderer() {
-  const lookup = (name) => tools.find((tool) => tool.name === name);
   return createToolHtmlRenderer({
     getToolDefinition: lookup,
     getToolRenderers: lookup,
@@ -1678,7 +1702,7 @@ async function assertStockHtmlRendering(command, submitData) {
   terminalInputHandler(submitData);
   const htmlRenderer = createInstalledToolHtmlRenderer();
   const exportCases = [
-    ...cases.filter(([toolName]) => toolName === "grep" || toolName === "find"),
+    ...cases.filter(([toolName]) => ["grep", "find", "codemode"].includes(toolName)),
     ["fm_watch_arm_pi", watchArgs, watchResult],
   ];
   for (const [name, args, result] of exportCases) {
@@ -1699,6 +1723,49 @@ async function assertStockHtmlRendering(command, submitData) {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+if (stockDefinitions.codemode) {
+  const [name, args, result] = cases.find(([name]) => name === "codemode");
+  // A delayed /share can render after the terminal-input export window closes.
+  const stock = createToolHtmlRenderer({
+    getToolRenderers: stockDefinitions.codemode, theme, cwd: process.cwd(),
+  });
+  const render = (html) => [
+    html.renderCall("script", name, args),
+    html.renderResult("script", name, result.content, result.details, result.isError),
+  ];
+  const expected = render(stock);
+  if (!expected[0] || !expected[1]?.expanded.includes("CODEMODE_OUTPUT") ||
+      JSON.stringify(render(createInstalledToolHtmlRenderer())) !== JSON.stringify(expected)) {
+    throw new Error("Calm changed Pi's codemode HTML outside the submit event");
+  }
+
+  // Start hidden and reveal the running script with Pi's original elapsed time.
+  const running = [stockDefinitions.codemode(), lookup(name)].map((definition) =>
+    new ToolExecutionComponent(name, "running", args, {}, definition, renderUi, process.cwd()));
+  const [baseline, actual] = running;
+  const now = Date.now;
+  let clock = now();
+  Date.now = () => clock;
+  try {
+    for (const row of running) {
+      row.markExecutionStarted();
+      row.updateResult(result, true);
+    }
+    if (actual.render(80).length) throw new Error("Calm exposed a partial codemode result");
+    rows.push({ name, baseline, actual });
+    clock += 3000;
+    await calmCommand.handler("", commandContext);
+    baseline.setExpanded(expanded);
+    if (JSON.stringify(actual.render(80)) !== JSON.stringify(baseline.render(80))) {
+      throw new Error("Revealing a running script changed Pi's codemode presentation");
+    }
+    await calmCommand.handler("", commandContext);
+    rows.pop();
+  } finally {
+    for (const row of running) row.updateResult(result);
+    Date.now = now;
+  }
+}
 await assertStockHtmlRendering("/export calm.html", "\r");
 getKeybindings().setUserBindings({ "tui.input.submit": "alt+s" });
 editorText = "/export remapped.html";
@@ -1813,6 +1880,43 @@ const [originalResult, wrappedResult] = await Promise.all([
 ]);
 if (JSON.stringify(wrappedResult) !== JSON.stringify(originalResult)) {
   throw new Error("calm wrapper changed built-in read execution or result data");
+}
+
+// Missing capabilities must leave codemode usable and warn only when Calm is on.
+for (const missing of ["registration", "result"]) {
+  const warnings = [];
+  const ctx = { hasUI: true, ui: { ...earlyActivationUi, notify: (message) => warnings.push(message) } };
+  let start, toggle, resolve, fallback;
+  extension.default({
+    ...pi,
+    on(event, handler) { if (event === "session_start") start = handler; },
+    registerCommand(name, command) { if (name === "calm") toggle = command.handler; },
+    registerToolRenderer: missing === "registration" ? undefined : (resolver) => { resolve = resolver; },
+    getAllTools: () => [{ name: "codemode", sourceInfo: { source: "builtin" } }],
+    registerTool(tool) {
+      if (tool.name === "codemode") throw new Error("Calm replaced codemode execution");
+    },
+  });
+  await start({ reason: "startup" }, ctx);
+  if (missing === "result") {
+    const incomplete = { renderCall: () => new Text("script", 0, 0) };
+    fallback = new ToolExecutionComponent("codemode", "incomplete", {}, {},
+      resolve("codemode", () => incomplete), renderUi, process.cwd());
+    fallback.updateResult({ content: [{ type: "text", text: "STOCK_FALLBACK" }], isError: false });
+  }
+  if (warnings.length) throw new Error("Inactive Calm warned about codemode");
+  await toggle("", ctx);
+  if (fallback) {
+    fallback.invalidate();
+    const text = fallback.render(80).join("\n");
+    if (!text.includes("script") || !text.includes("STOCK_FALLBACK")) {
+      throw new Error("Calm suppressed Pi's incomplete codemode renderer or its result fallback");
+    }
+  }
+  await toggle("", ctx);
+  if (warnings.length !== 1 || !warnings[0].includes("codemode")) {
+    throw new Error(`Missing codemode ${missing} was not disclosed: ${warnings}`);
+  }
 }
 JS
   status=$?
