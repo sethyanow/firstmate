@@ -6,16 +6,14 @@
 // with a disposable component factory, and setHiddenThinkingLabel().
 // ./lib/fm-calm-working-ship.ts owns the animated working presentation this file
 // installs. The focused tests pin those assumptions but never reject a
-// newer Pi solely for its version. The collapsed-thinking, operational-user, and
-// queued-operational presentation adapters probe the exact API they patch and degrade
-// independently with a diagnostic (see installCalmPresentationAdapter below) if a future
-// Pi removes it; Pi still exposes no global renderer for arbitrary built-in or custom rows.
+// newer Pi solely for its version. Presentation adapters probe their Pi APIs
+// independently and degrade with a diagnostic if one is missing.
 // docs/configuration.md owns the home-local Calm preference contract.
 //
 // Pi has one first-registration-wins ToolDefinition per tool name, with no merge or
-// unregister operation. Keep Calm-off registration empty; keep Calm-on load-time
+// unregister operation. Keep Calm-off built-in overrides empty and Calm-on load-time
 // registration synchronous because restored rows capture the registry before
-// session_start; and collision-check only the later first-activation path, when
+// session_start. Collision-check only the later first-activation path, when
 // getAllTools() is reliable. docs/calm-mode-feasibility.md owns the Pi-source evidence
 // and docs/calm.md owns the user-facing behavior and non-retroactive first-toggle bound.
 import { randomUUID } from "node:crypto";
@@ -34,7 +32,7 @@ import type {
   ExtensionUIContext,
   ToolDefinition,
   ToolInfo,
-  ToolRenderResultOptions,
+  ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
 import {
   createBashToolDefinition,
@@ -59,7 +57,7 @@ import {
   createCalmWorkingShipWidget,
 } from "./lib/fm-calm-working-ship.ts";
 import {
-  calmPresentationHides,
+  calmTranscriptClassIsVisible,
   calmPresentationIsActive,
   FIRSTMATE_CALM_PRESENTATION_EVENT,
   registerFirstmateSyntheticPresentation,
@@ -71,21 +69,12 @@ type DefinitionFactory<TParams extends TSchema, TDetails, TState> = (
   cwd: string,
 ) => ToolDefinition<TParams, TDetails, TState>;
 
-type RenderContext<TParams extends TSchema, TDetails, TState> = Parameters<
-  NonNullable<ToolDefinition<TParams, TDetails, TState>["renderCall"]>
->[2];
-
-type RenderArgs<TParams extends TSchema, TDetails, TState> = Parameters<
-  NonNullable<ToolDefinition<TParams, TDetails, TState>["renderCall"]>
->[0];
-
-type RenderTheme<TParams extends TSchema, TDetails, TState> = Parameters<
-  NonNullable<ToolDefinition<TParams, TDetails, TState>["renderCall"]>
->[1];
-
-type RenderResult<TParams extends TSchema, TDetails, TState> = Parameters<
-  NonNullable<ToolDefinition<TParams, TDetails, TState>["renderResult"]>
->[0];
+type RenderSlots<TParams extends TSchema, TDetails, TState> = Pick<
+  ToolDefinition<TParams, TDetails, TState>,
+  keyof ToolRenderers
+>;
+type RenderContext = Parameters<NonNullable<ToolRenderers["renderCall"]>>[2];
+type RenderTheme = Parameters<NonNullable<ToolRenderers["renderCall"]>>[1];
 
 type StandardShellState = {
   shell?: Box;
@@ -228,6 +217,118 @@ export default function (pi: ExtensionAPI) {
     for (const invalidate of calmToolRowRepaints.values()) invalidate();
   };
 
+  const standardShells = new WeakMap<object, StandardShellState>();
+  function shellStateFor(rowState: object): StandardShellState {
+    let state = standardShells.get(rowState);
+    if (!state) {
+      state = {};
+      standardShells.set(rowState, state);
+    }
+    return state;
+  }
+
+  function refreshStandardShell(
+    state: StandardShellState,
+    theme: RenderTheme,
+    context: RenderContext,
+    outputPad: number,
+  ): Box {
+    const background = context.isPartial
+      ? (text: string) => theme.bg("toolPendingBg", text)
+      : context.isError
+        ? (text: string) => theme.bg("toolErrorBg", text)
+        : (text: string) => theme.bg("toolSuccessBg", text);
+    const shell = state.shell ?? new Box(outputPad, 1, background);
+    state.shell = shell;
+    shell.setBgFn(background);
+    shell.setPaddingX?.(outputPad);
+    shell.clear();
+    if (state.call) shell.addChild(state.call);
+    if (state.result) shell.addChild(state.result);
+    return shell;
+  }
+
+  function calmRenderers<TParams extends TSchema, TDetails, TState>(
+    original: RenderSlots<TParams, TDetails, TState>,
+    source: "built-in" | "codemode",
+  ): RenderSlots<TParams, TDetails, TState> | undefined {
+    const { renderCall: stockCall, renderResult: stockResult } = original;
+    if (!stockCall || !stockResult) return undefined;
+
+    // Only the TUI reads renderShell. HTML exports resolve fresh codemode
+    // slots and never read the shell, even when /share renders asynchronously.
+    let liveRow = false;
+    const isExport = () => source === "codemode" ? !liveRow : exportRendering;
+    const padding = (context: RenderContext) => source === "codemode" ? context.outputPad ?? 1 : 1;
+
+    return {
+      get renderShell(): "self" {
+        liveRow = true;
+        return "self";
+      },
+
+      renderCall(args, theme, context) {
+        if (isExport()) return stockCall(args, theme, context);
+        rememberCalmToolRow(context.state as object, context.invalidate);
+        const hidden = calmPresentationIsActive() && !calmTranscriptClassIsVisible("assistant-tool-call");
+        // Pi's codemode renderers start and stop the elapsed clock. Keep the
+        // slots up to date across mid-script toggles, even while hidden.
+        if (hidden && source === "built-in") return new Container();
+        const state = shellStateFor(context.state as object);
+        state.call = stockCall(args, theme, { ...context, lastComponent: state.call });
+        if (hidden) return new Container();
+        if (original.renderShell === "self") return state.call;
+        return refreshStandardShell(state, theme, context, padding(context));
+      },
+
+      renderResult(result, options, theme, context) {
+        if (isExport()) return stockResult(result, options, theme, context);
+        rememberCalmToolRow(context.state as object, context.invalidate);
+        const hidden = calmPresentationIsActive() && !calmTranscriptClassIsVisible("tool-result");
+        if (hidden && source === "built-in") return new Container();
+        const state = shellStateFor(context.state as object);
+        state.result = stockResult(result, options, theme, { ...context, lastComponent: state.result });
+        if (hidden) return new Container();
+        if (original.renderShell === "self") return state.result;
+        refreshStandardShell(state, theme, context, padding(context));
+        return new Container();
+      },
+    };
+  }
+
+  // A same-name tool would replace Pi's bundled extension, including its prompt hook.
+  let codemodeUI: ExtensionUIContext | undefined;
+  let codemodeWarningShown = false;
+  let codemodeSlotsMissing = false;
+  function warnCodemode(reason: string): void {
+    if (codemodeWarningShown || !calmPresentationIsActive()) return;
+    codemodeWarningShown = true;
+    const message = `Firstmate Calm: codemode rows remain visible. ${reason}`;
+    if (codemodeUI) codemodeUI.notify(message, "warning");
+    else console.error(message);
+  }
+
+  function checkCodemodeSupport(): void {
+    if (codemodeSlotsMissing) return warnCodemode("Pi did not supply both render slots.");
+    if (typeof pi.registerToolRenderer === "function" || !calmPresentationIsActive()) return;
+    installCalmPresentationAdapter("codemode-tool-row", () => {
+      if (pi.getAllTools?.().some((tool) => tool.name === "codemode")) {
+        warnCodemode("Pi lacks registerToolRenderer().");
+      }
+    });
+  }
+
+  installCalmPresentationAdapter("codemode-tool-row", () => {
+    pi.registerToolRenderer?.((name, next) => {
+      const original = next();
+      if (name !== "codemode") return original;
+      const renderers = original && calmRenderers(original, "codemode");
+      codemodeSlotsMissing = !renderers;
+      if (codemodeSlotsMissing) checkCodemodeSupport();
+      return renderers ?? original;
+    });
+  });
+
   function wrapBuiltIn<TParams extends TSchema, TDetails, TState>(
     factory: DefinitionFactory<TParams, TDetails, TState>,
   ): ToolDefinition<TParams, TDetails, TState> {
@@ -242,90 +343,15 @@ export default function (pi: ExtensionAPI) {
     };
 
     const original = definitionFor(process.cwd());
-    const originalRenderCall = original.renderCall;
-    const originalRenderResult = original.renderResult;
-    const originalSelfShell = original.renderShell === "self";
-    const standardShells = new WeakMap<object, StandardShellState>();
-
-    if (!originalRenderCall || !originalRenderResult) {
+    const renderers = calmRenderers(original, "built-in");
+    if (!renderers) {
       throw new Error(`Firstmate calm mode requires both render slots for Pi built-in tool ${original.name}`);
     }
-
-    const shellStateFor = (
-      context: RenderContext<TParams, TDetails, TState>,
-    ): StandardShellState => {
-      const rowState = context.state as object;
-      let shellState = standardShells.get(rowState);
-      if (!shellState) {
-        shellState = {};
-        standardShells.set(rowState, shellState);
-      }
-      return shellState;
-    };
-
-    const refreshStandardShell = (
-      state: StandardShellState,
-      theme: RenderTheme<TParams, TDetails, TState>,
-      context: RenderContext<TParams, TDetails, TState>,
-    ): Box => {
-      const background = context.isPartial
-        ? (text: string) => theme.bg("toolPendingBg", text)
-        : context.isError
-          ? (text: string) => theme.bg("toolErrorBg", text)
-          : (text: string) => theme.bg("toolSuccessBg", text);
-      const shell = state.shell ?? new Box(1, 1, background);
-      state.shell = shell;
-      shell.setBgFn(background);
-      shell.clear();
-      if (state.call) shell.addChild(state.call);
-      if (state.result) shell.addChild(state.result);
-      return shell;
-    };
-
     return {
       ...original,
-      renderShell: "self",
-
+      ...renderers,
       async execute(toolCallId, params, signal, onUpdate, ctx) {
         return definitionFor(ctx.cwd).execute(toolCallId, params, signal, onUpdate, ctx);
-      },
-
-      renderCall(
-        args: RenderArgs<TParams, TDetails, TState>,
-        theme: RenderTheme<TParams, TDetails, TState>,
-        context: RenderContext<TParams, TDetails, TState>,
-      ) {
-        rememberCalmToolRow(context.state as object, context.invalidate);
-        if (exportRendering) return originalRenderCall(args, theme, context);
-        if (calmPresentationHides("assistant-tool-call")) return new Container();
-        if (originalSelfShell) return originalRenderCall(args, theme, context);
-
-        const state = shellStateFor(context);
-        state.call = originalRenderCall(args, theme, {
-          ...context,
-          lastComponent: state.call,
-        });
-        return refreshStandardShell(state, theme, context);
-      },
-
-      renderResult(
-        result: RenderResult<TParams, TDetails, TState>,
-        options: ToolRenderResultOptions,
-        theme: RenderTheme<TParams, TDetails, TState>,
-        context: RenderContext<TParams, TDetails, TState>,
-      ) {
-        rememberCalmToolRow(context.state as object, context.invalidate);
-        if (exportRendering) return originalRenderResult(result, options, theme, context);
-        if (calmPresentationHides("tool-result")) return new Container();
-        if (originalSelfShell) return originalRenderResult(result, options, theme, context);
-
-        const state = shellStateFor(context);
-        state.result = originalRenderResult(result, options, theme, {
-          ...context,
-          lastComponent: state.result,
-        });
-        refreshStandardShell(state, theme, context);
-        return new Container();
       },
     };
   }
@@ -430,6 +456,8 @@ export default function (pi: ExtensionAPI) {
     calmToolRowRepaints.clear();
     exportRendering = false;
     setCalmPresentation(loadCalmPreference());
+    codemodeUI = ctx.hasUI ? ctx.ui : undefined;
+    checkCodemodeSupport();
     setCalmStockExportRendering(false);
     publishPresentationState();
     agentRunActive = false;
@@ -497,7 +525,10 @@ export default function (pi: ExtensionAPI) {
       const active = !calmPresentationIsActive();
       persistCalmPreference(active);
       setCalmPresentation(active);
-      if (active) activateBuiltInsIfNeeded(ctx.ui);
+      if (active) {
+        activateBuiltInsIfNeeded(ctx.ui);
+        checkCodemodeSupport();
+      }
       publishPresentationState();
       applyWorkingPresentation(ctx.ui, true);
       // Pi re-runs every assistant row's layout from this call even when the label is
