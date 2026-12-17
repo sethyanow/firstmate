@@ -2,6 +2,10 @@
 # Claude PreToolUse gate that blocks the Bash tool after a context compaction
 # until a Bash call's description says "we've compacted".
 #
+# Opt in by creating the home-local config/digest-read-gate presence flag.
+# Absent means the gate is off and allows every Bash call without blocking.
+# docs/configuration.md owns the config flag contract.
+#
 # The agent first tells the captain in chat:
 #   Captain, we've compacted - <one line on the current situation>
 # and puts the same words in its next Bash call's description. The chat line is
@@ -23,10 +27,10 @@
 # Exit/output contract:
 #   ALLOW - exit 0 and no output.
 #   DENY - exit 2 and the requirement on stderr, which Claude shows the model.
-#   INERT - exit 0 with no output when the home is not a genuine primary home,
-#           the session is a no-mistakes gate agent, the payload is Cursor's
-#           duplicate of this Claude registration, or the transcript has no
-#           compaction. These are the sessions that receive no digest.
+#   INERT - exit 0 with no output when config/digest-read-gate is absent, the
+#           home is not a genuine primary home, the session is a no-mistakes
+#           gate agent, the payload is Cursor's duplicate of this Claude
+#           registration, or the transcript has no compaction.
 #   FAIL OPEN - exit 0 for an empty payload, missing jq, or a missing or
 #               unreadable transcript.
 # A failed write of the ack record still allows the passing call. The next call
@@ -44,7 +48,10 @@ SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && 
 FM_ROOT=${FM_ROOT_OVERRIDE:-$(CDPATH='' cd -- "$SCRIPT_DIR/.." 2>/dev/null && pwd -P)} || exit 0
 FM_HOME=${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}
 STATE=${FM_STATE_OVERRIDE:-$FM_HOME/state}
+CONFIG=${FM_CONFIG_OVERRIDE:-$FM_HOME/config}
 ACK="$STATE/.digest-gate-ack"
+
+[ -e "$CONFIG/digest-read-gate" ] || exit 0
 
 # shellcheck source=bin/fm-hook-host-lib.sh
 . "$SCRIPT_DIR/fm-hook-host-lib.sh"

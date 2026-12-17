@@ -10,13 +10,15 @@ GATE="$ROOT/bin/fm-digest-read-gate.sh"
 TMP_ROOT=$(fm_test_tmproot fm-digest-read-gate-tests)
 PRIMARY="$TMP_ROOT/primary"
 STATE="$PRIMARY/state"
+CONFIG="$PRIMARY/config"
 OUT="$TMP_ROOT/out"
 ERR="$TMP_ROOT/err"
 LINE="Captain, we've compacted - two ships in flight, one PR waiting on review"
 UNRELATED_DESCRIPTION='List the state directory'
 
-mkdir -p "$PRIMARY/bin" "$STATE"
+mkdir -p "$PRIMARY/bin" "$STATE" "$CONFIG"
 printf '# fixture\n' > "$PRIMARY/AGENTS.md"
+: > "$CONFIG/digest-read-gate"
 git -C "$PRIMARY" init -q
 
 # Transcript entry writers, shaped like Claude Code's session JSONL.
@@ -37,7 +39,8 @@ run_gate() {  # <payload> [root] -> exit status
   : > "$OUT"
   : > "$ERR"
   printf '%s' "$1" \
-    | env -u NO_MISTAKES_GATE FM_ROOT_OVERRIDE="$root" FM_HOME="$root" FM_STATE_OVERRIDE="$root/state" \
+    | env -u NO_MISTAKES_GATE -u FM_CONFIG_OVERRIDE \
+      FM_ROOT_OVERRIDE="$root" FM_HOME="$root" FM_STATE_OVERRIDE="$root/state" \
       "$GATE" > "$OUT" 2> "$ERR" || rc=$?
   return "$rc"
 }
@@ -72,6 +75,81 @@ compacted_transcript() {  # <name> <boundary-uuid>
     entry_boundary "$2" 2026-10-31T10:05:00.000Z
   } > "$t"
   printf '%s\n' "$t"
+}
+
+test_absent_flag_allows_compacted_bash() {
+  local off_home="$TMP_ROOT/primary-off" t rc=0
+  mkdir -p "$off_home/bin" "$off_home/state" "$off_home/config"
+  printf '# fixture\n' > "$off_home/AGENTS.md"
+  git -C "$off_home" init -q
+
+  t=$(compacted_transcript off-path boundary-off-path)
+  expect_allow "absent flag, no description" "$(payload "$t")" "$off_home"
+  expect_allow "absent flag, plain description" "$(payload "$t" "$UNRELATED_DESCRIPTION")" "$off_home"
+  expect_allow "absent flag, ack description does not latch" "$(payload "$t" "$LINE")" "$off_home"
+
+  : > "$off_home/config/digest-read-gate"
+  run_gate "$(payload "$t" "$UNRELATED_DESCRIPTION")" "$off_home" || rc=$?
+  [ "$rc" -eq 2 ] || fail "enabling the flag later must deny until acknowledged while enabled, got exit $rc"
+  assert_states_requirement "enabled after off-path call" "$(cat "$ERR")"
+  expect_allow "enabled ack passes" "$(payload "$t" "$LINE")" "$off_home"
+  expect_allow "enabled follow-up passes" "$(payload "$t" "$UNRELATED_DESCRIPTION")" "$off_home"
+  pass "absent config/digest-read-gate disables Bash blocking without latching an ack, and creating it restores refusal and acknowledgement"
+}
+
+test_home_and_config_overrides_select_flag() {
+  local alt_home="$TMP_ROOT/alt-home" override_on="$TMP_ROOT/cfg-on" override_off="$TMP_ROOT/cfg-off" t rc
+  mkdir -p "$alt_home/state" "$alt_home/config" "$override_on" "$override_off"
+  : > "$override_on/digest-read-gate"
+  t=$(compacted_transcript overrides boundary-overrides)
+
+  # FM_HOME separates config from FM_ROOT_OVERRIDE.
+  : > "$OUT"
+  : > "$ERR"
+  rc=0
+  printf '%s' "$(payload "$t")" \
+    | env -u NO_MISTAKES_GATE -u FM_CONFIG_OVERRIDE \
+      FM_ROOT_OVERRIDE="$PRIMARY" FM_HOME="$alt_home" FM_STATE_OVERRIDE="$alt_home/state" \
+      "$GATE" > "$OUT" 2> "$ERR" || rc=$?
+  [ "$rc" -eq 0 ] && [ ! -s "$OUT" ] && [ ! -s "$ERR" ] \
+    || fail "FM_HOME without the flag must allow even when FM_ROOT_OVERRIDE has it, got exit $rc: $(cat "$ERR")"
+
+  # FM_CONFIG_OVERRIDE turns an otherwise-off home on.
+  : > "$OUT"
+  : > "$ERR"
+  rc=0
+  printf '%s' "$(payload "$t")" \
+    | env -u NO_MISTAKES_GATE \
+      FM_ROOT_OVERRIDE="$PRIMARY" FM_HOME="$alt_home" FM_STATE_OVERRIDE="$alt_home/state" \
+      FM_CONFIG_OVERRIDE="$override_on" \
+      "$GATE" > "$OUT" 2> "$ERR" || rc=$?
+  [ "$rc" -eq 2 ] || fail "FM_CONFIG_OVERRIDE with the flag must deny, got exit $rc"
+  assert_states_requirement "FM_CONFIG_OVERRIDE on" "$(cat "$ERR")"
+
+  # FM_CONFIG_OVERRIDE turns an otherwise-on home off.
+  : > "$OUT"
+  : > "$ERR"
+  rc=0
+  printf '%s' "$(payload "$t")" \
+    | env -u NO_MISTAKES_GATE \
+      FM_ROOT_OVERRIDE="$PRIMARY" FM_HOME="$PRIMARY" FM_STATE_OVERRIDE="$STATE" \
+      FM_CONFIG_OVERRIDE="$override_off" \
+      "$GATE" > "$OUT" 2> "$ERR" || rc=$?
+  [ "$rc" -eq 0 ] && [ ! -s "$OUT" ] && [ ! -s "$ERR" ] \
+    || fail "FM_CONFIG_OVERRIDE without the flag must allow, got exit $rc: $(cat "$ERR")"
+
+  # Unset FM_HOME falls back to FM_ROOT_OVERRIDE/config.
+  : > "$OUT"
+  : > "$ERR"
+  rc=0
+  printf '%s' "$(payload "$t")" \
+    | env -u NO_MISTAKES_GATE -u FM_HOME -u FM_CONFIG_OVERRIDE -u FM_STATE_OVERRIDE \
+      FM_ROOT_OVERRIDE="$PRIMARY" \
+      "$GATE" > "$OUT" 2> "$ERR" || rc=$?
+  [ "$rc" -eq 2 ] || fail "unset FM_HOME must fall back to FM_ROOT_OVERRIDE/config, got exit $rc"
+  assert_states_requirement "FM_ROOT_OVERRIDE fallback" "$(cat "$ERR")"
+
+  pass "FM_HOME, FM_CONFIG_OVERRIDE, and FM_ROOT_OVERRIDE fallback resolve config/digest-read-gate"
 }
 
 test_session_without_compaction_is_allowed() {
@@ -127,7 +205,8 @@ test_out_of_scope_sessions_are_inert() {
   git -C "$PRIMARY" -c user.name=fixture -c user.email=fixture@example.invalid add AGENTS.md
   git -C "$PRIMARY" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm fixture
   git -C "$PRIMARY" worktree add -q -b fixture-child "$child"
-  mkdir -p "$child/bin" "$child/state"
+  mkdir -p "$child/bin" "$child/state" "$child/config"
+  : > "$child/config/digest-read-gate"
   expect_allow "task worktree" "$(payload "$t")" "$child"
 
   expect_allow "cursor duplicate" "$(payload "$t" | jq -c '. + {cursor_version:"2026.08.11"}')"
@@ -149,25 +228,38 @@ test_unusable_transport_fails_open() {
 
 # The tracked Claude registration, run as Claude runs it, reaches the gate.
 test_tracked_claude_bash_registration_runs_gate() {
-  local t cmd rc denied=0 p
+  local t cmd rc denied=0 p empty_cfg="$TMP_ROOT/registered-cfg-off"
+  mkdir -p "$empty_cfg"
   t=$(compacted_transcript registered boundary-registered)
   p=$(payload "$t")
   while IFS= read -r cmd; do
     rc=0
     printf '%s' "$p" \
-      | env -u NO_MISTAKES_GATE -u GROK_AGENT -u GROK_HOOK_EVENT CLAUDE_PROJECT_DIR="$ROOT" \
+      | env -u NO_MISTAKES_GATE -u GROK_AGENT -u GROK_HOOK_EVENT -u FM_CONFIG_OVERRIDE \
+        CLAUDE_PROJECT_DIR="$ROOT" \
         FM_ROOT_OVERRIDE="$PRIMARY" FM_HOME="$PRIMARY" FM_STATE_OVERRIDE="$STATE" \
         bash -c "$cmd" > "$OUT" 2> "$ERR" || rc=$?
     if [ "$rc" -eq 2 ]; then
       assert_states_requirement "tracked registration" "$(cat "$ERR")"
       denied=$((denied + 1))
     fi
+
+    rc=0
+    printf '%s' "$p" \
+      | env -u NO_MISTAKES_GATE -u GROK_AGENT -u GROK_HOOK_EVENT \
+        CLAUDE_PROJECT_DIR="$ROOT" \
+        FM_ROOT_OVERRIDE="$PRIMARY" FM_HOME="$PRIMARY" FM_STATE_OVERRIDE="$STATE" \
+        FM_CONFIG_OVERRIDE="$empty_cfg" \
+        bash -c "$cmd" > "$OUT" 2> "$ERR" || rc=$?
+    [ "$rc" -eq 0 ] || fail "tracked Bash hook must allow when config/digest-read-gate is absent, got exit $rc from $cmd: $(cat "$ERR")"
   done < <(jq -r '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[].command' "$ROOT/.claude/settings.json")
-  assert_equals 1 "$denied" "exactly one tracked Claude Bash hook must deny"
-  pass "the tracked Claude Bash PreToolUse registration runs the gate"
+  assert_equals 1 "$denied" "exactly one tracked Claude Bash hook must deny when config/digest-read-gate is present"
+  pass "the tracked Claude Bash PreToolUse registration runs the gate when enabled and allows when disabled"
 }
 
 fm_test_run \
+  test_absent_flag_allows_compacted_bash \
+  test_home_and_config_overrides_select_flag \
   test_session_without_compaction_is_allowed \
   test_compaction_without_the_line_is_denied \
   test_description_with_the_line_allows \
